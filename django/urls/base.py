@@ -1,6 +1,5 @@
+import contextvars
 from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
-
-from asgiref.local import Local
 
 from django.http import QueryDict
 from django.utils.functional import lazy
@@ -13,10 +12,10 @@ from .utils import get_callable
 # SCRIPT_NAME prefixes for each thread are stored here. If there's no entry for
 # the current thread (which is the only one we ever access), it is assumed to
 # be empty.
-_prefixes = Local()
+_prefixes = contextvars.ContextVar('django_script_prefix', default="/")
 
 # Overridden URLconfs for each thread are stored here.
-_urlconfs = Local()
+_urlconfs = contextvars.ContextVar('django_urlconf', default=None)
 
 
 def resolve(path, urlconf=None):
@@ -123,7 +122,7 @@ def set_script_prefix(prefix):
     """
     if not prefix.endswith("/"):
         prefix += "/"
-    _prefixes.value = prefix
+    _prefixes.set(prefix)
 
 
 def get_script_prefix():
@@ -132,17 +131,14 @@ def get_script_prefix():
     wishes to construct their own URLs manually (although accessing the request
     instance is normally going to be a lot cleaner).
     """
-    return getattr(_prefixes, "value", "/")
+    return _prefixes.get()
 
 
 def clear_script_prefix():
     """
     Unset the script prefix for the current thread.
     """
-    try:
-        del _prefixes.value
-    except AttributeError:
-        pass
+    _prefixes.set("/")
 
 
 def set_urlconf(urlconf_name):
@@ -151,11 +147,7 @@ def set_urlconf(urlconf_name):
     default one in settings). If urlconf_name is None, revert back to the
     default.
     """
-    if urlconf_name:
-        _urlconfs.value = urlconf_name
-    else:
-        if hasattr(_urlconfs, "value"):
-            del _urlconfs.value
+    _urlconfs.set(urlconf_name)
 
 
 def get_urlconf(default=None):
@@ -163,7 +155,8 @@ def get_urlconf(default=None):
     Return the root URLconf to use for the current thread or asyncio task if it
     has been changed from the default one.
     """
-    return getattr(_urlconfs, "value", default)
+    urlconf = _urlconfs.get()
+    return urlconf if urlconf is not None else default
 
 
 def is_valid_path(path, urlconf=None):

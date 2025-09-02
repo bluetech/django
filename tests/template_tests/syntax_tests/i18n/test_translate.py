@@ -1,7 +1,6 @@
+import contextvars
 import inspect
 from functools import partial, wraps
-
-from asgiref.local import Local
 
 from django.template import Context, Template, TemplateSyntaxError
 from django.templatetags.l10n import LocalizeNode
@@ -203,7 +202,7 @@ class TranslationTransTagTests(SimpleTestCase):
     @override_settings(LOCALE_PATHS=extended_locale_paths)
     def test_template_tags_pgettext(self):
         """{% translate %} takes message contexts into account (#14806)."""
-        trans_real._active = Local()
+        trans_real._active = contextvars.ContextVar('django_translation_active', default=None)
         trans_real._translations = {}
         with translation.override("de"):
             # Nonexistent context...

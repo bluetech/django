@@ -2,12 +2,11 @@
 Timezone-related classes and functions.
 """
 
+import contextvars
 import functools
 import zoneinfo
 from contextlib import ContextDecorator
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
-
-from asgiref.local import Local
 
 from django.conf import settings
 
@@ -58,12 +57,12 @@ def get_default_timezone_name():
     return _get_timezone_name(get_default_timezone())
 
 
-_active = Local()
+_active = contextvars.ContextVar('django_timezone_active', default=None)
 
 
 def get_current_timezone():
     """Return the currently active time zone as a tzinfo instance."""
-    return getattr(_active, "value", get_default_timezone())
+    return _active.get() or get_default_timezone()
 
 
 def get_current_timezone_name():
@@ -93,9 +92,9 @@ def activate(timezone):
     time zone name.
     """
     if isinstance(timezone, tzinfo):
-        _active.value = timezone
+        _active.set(timezone)
     elif isinstance(timezone, str):
-        _active.value = zoneinfo.ZoneInfo(timezone)
+        _active.set(zoneinfo.ZoneInfo(timezone))
     else:
         raise ValueError("Invalid timezone: %r" % timezone)
 
@@ -106,8 +105,7 @@ def deactivate():
 
     Django will then use the time zone defined by settings.TIME_ZONE.
     """
-    if hasattr(_active, "value"):
-        del _active.value
+    _active.set(None)
 
 
 class override(ContextDecorator):
@@ -127,7 +125,7 @@ class override(ContextDecorator):
         self.timezone = timezone
 
     def __enter__(self):
-        self.old_timezone = getattr(_active, "value", None)
+        self.old_timezone = _active.get()
         if self.timezone is None:
             deactivate()
         else:
@@ -137,7 +135,7 @@ class override(ContextDecorator):
         if self.old_timezone is None:
             deactivate()
         else:
-            _active.value = self.old_timezone
+            _active.set(self.old_timezone)
 
 
 # Templates

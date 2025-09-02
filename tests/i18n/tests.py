@@ -10,7 +10,7 @@ from importlib import import_module
 from pathlib import Path
 from unittest import mock, skipUnless
 
-from asgiref.local import Local
+import contextvars
 
 from django import forms
 from django.apps import AppConfig
@@ -396,7 +396,7 @@ class TranslationTests(SimpleTestCase):
 
     @override_settings(LOCALE_PATHS=extended_locale_paths)
     def test_pgettext(self):
-        trans_real._active = Local()
+        trans_real._active = contextvars.ContextVar('django_translation_active', default=None)
         trans_real._translations = {}
         with translation.override("de"):
             self.assertEqual(pgettext("unexisting", "May"), "May")
@@ -419,7 +419,7 @@ class TranslationTests(SimpleTestCase):
         Translating a string requiring no auto-escaping with gettext or
         pgettext shouldn't change the "safe" status.
         """
-        trans_real._active = Local()
+        trans_real._active = contextvars.ContextVar('django_translation_active', default=None)
         trans_real._translations = {}
         s1 = mark_safe("Password")
         s2 = mark_safe("May")
@@ -2218,7 +2218,7 @@ class TranslationFileChangedTests(SimpleTestCase):
         self.assertEqual(gettext_module._translations, {})
         self.assertEqual(trans_real._translations, {})
         self.assertIsNone(trans_real._default)
-        self.assertIsInstance(trans_real._active, Local)
+        self.assertIsInstance(trans_real._active, contextvars.ContextVar)
 
 
 class UtilsTests(SimpleTestCase):

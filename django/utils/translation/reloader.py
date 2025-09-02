@@ -1,6 +1,5 @@
+import contextvars
 from pathlib import Path
-
-from asgiref.local import Local
 
 from django.apps import apps
 from django.utils.autoreload import is_django_module
@@ -32,5 +31,5 @@ def translation_file_changed(sender, file_path, **kwargs):
         gettext._translations = {}
         trans_real._translations = {}
         trans_real._default = None
-        trans_real._active = Local()
+        trans_real._active = contextvars.ContextVar('django_translation_active', default=None)
         return True

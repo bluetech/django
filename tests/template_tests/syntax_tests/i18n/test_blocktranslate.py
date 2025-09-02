@@ -1,8 +1,7 @@
+import contextvars
 import inspect
 import os
 from functools import partial, wraps
-
-from asgiref.local import Local
 
 from django.template import Context, Template, TemplateSyntaxError
 from django.template.base import Token, TokenType
@@ -566,7 +565,7 @@ class TranslationBlockTranslateTagTests(SimpleTestCase):
         """
         {% blocktranslate %} takes message contexts into account (#14806).
         """
-        trans_real._active = Local()
+        trans_real._active = contextvars.ContextVar('django_translation_active', default=None)
         trans_real._translations = {}
         with translation.override("de"):
             # Nonexistent context

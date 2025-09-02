@@ -1,13 +1,12 @@
 """Translation helper functions."""
 
+import contextvars
 import functools
 import gettext as gettext_module
 import os
 import re
 import sys
 import warnings
-
-from asgiref.local import Local
 
 from django.apps import apps
 from django.conf import settings
@@ -21,9 +20,9 @@ from django.utils.safestring import SafeData, mark_safe
 from . import to_language, to_locale
 
 # Translations are cached in a dictionary for every language.
-# The active translations are stored by threadid to make them thread local.
+# The active translations are stored in a context variable for async/thread safety
 _translations = {}
-_active = Local()
+_active = contextvars.ContextVar('django_translation_active', default=None)
 
 # The default translation is based on the settings file.
 _default = None
@@ -302,7 +301,7 @@ def activate(language):
     """
     if not language:
         return
-    _active.value = translation(language)
+    _active.set(translation(language))
 
 
 def deactivate():
@@ -310,8 +309,7 @@ def deactivate():
     Uninstall the active translation object so that further _() calls resolve
     to the default translation object.
     """
-    if hasattr(_active, "value"):
-        del _active.value
+    _active.set(None)
 
 
 def deactivate_all():
@@ -320,13 +318,14 @@ def deactivate_all():
     useful when we want delayed translations to appear as the original string
     for some reason.
     """
-    _active.value = gettext_module.NullTranslations()
-    _active.value.to_language = lambda *args: None
+    null_trans = gettext_module.NullTranslations()
+    null_trans.to_language = lambda *args: None
+    _active.set(null_trans)
 
 
 def get_language():
     """Return the currently selected language."""
-    t = getattr(_active, "value", None)
+    t = _active.get()
     if t is not None:
         try:
             return t.to_language()
@@ -360,7 +359,7 @@ def catalog():
     """
     global _default
 
-    t = getattr(_active, "value", None)
+    t = _active.get()
     if t is not None:
         return t
     if _default is None:
@@ -380,7 +379,7 @@ def gettext(message):
 
     if eol_message:
         _default = _default or translation(settings.LANGUAGE_CODE)
-        translation_object = getattr(_active, "value", _default)
+        translation_object = _active.get() or _default
 
         result = translation_object.gettext(eol_message)
     else:
@@ -418,7 +417,7 @@ def gettext_noop(message):
 def do_ntranslate(singular, plural, number, translation_function):
     global _default
 
-    t = getattr(_active, "value", None)
+    t = _active.get()
     if t is not None:
         return getattr(t, translation_function)(singular, plural, number)
     if _default is None:

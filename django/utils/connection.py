@@ -1,4 +1,5 @@
-from asgiref.local import Local
+import contextvars
+import threading
 
 from django.conf import settings as django_settings
 from django.utils.functional import cached_property
@@ -38,7 +39,10 @@ class BaseConnectionHandler:
 
     def __init__(self, settings=None):
         self._settings = settings
-        self._connections = Local(self.thread_critical)
+        if self.thread_critical:
+            self._connections = threading.local()
+        else:
+            self._connections = contextvars.ContextVar('django_connections', default={})
 
     @cached_property
     def settings(self):
@@ -54,31 +58,63 @@ class BaseConnectionHandler:
         raise NotImplementedError("Subclasses must implement create_connection().")
 
     def __getitem__(self, alias):
-        try:
-            return getattr(self._connections, alias)
-        except AttributeError:
-            if alias not in self.settings:
-                raise self.exception_class(f"The connection '{alias}' doesn't exist.")
-        conn = self.create_connection(alias)
-        setattr(self._connections, alias, conn)
-        return conn
+        if self.thread_critical:
+            try:
+                return getattr(self._connections, alias)
+            except AttributeError:
+                if alias not in self.settings:
+                    raise self.exception_class(f"The connection '{alias}' doesn't exist.")
+            conn = self.create_connection(alias)
+            setattr(self._connections, alias, conn)
+            return conn
+        else:
+            connections = self._connections.get()
+            if alias not in connections:
+                if alias not in self.settings:
+                    raise self.exception_class(f"The connection '{alias}' doesn't exist.")
+                conn = self.create_connection(alias)
+                connections = connections.copy()
+                connections[alias] = conn
+                self._connections.set(connections)
+                return conn
+            return connections[alias]
 
     def __setitem__(self, key, value):
-        setattr(self._connections, key, value)
+        if self.thread_critical:
+            setattr(self._connections, key, value)
+        else:
+            connections = self._connections.get().copy()
+            connections[key] = value
+            self._connections.set(connections)
 
     def __delitem__(self, key):
-        delattr(self._connections, key)
+        if self.thread_critical:
+            delattr(self._connections, key)
+        else:
+            connections = self._connections.get().copy()
+            if key in connections:
+                del connections[key]
+                self._connections.set(connections)
 
     def __iter__(self):
         return iter(self.settings)
 
     def all(self, initialized_only=False):
-        return [
-            self[alias]
-            for alias in self
-            # If initialized_only is True, return only initialized connections.
-            if not initialized_only or hasattr(self._connections, alias)
-        ]
+        if self.thread_critical:
+            return [
+                self[alias]
+                for alias in self
+                # If initialized_only is True, return only initialized connections.
+                if not initialized_only or hasattr(self._connections, alias)
+            ]
+        else:
+            connections = self._connections.get()
+            return [
+                self[alias]
+                for alias in self
+                # If initialized_only is True, return only initialized connections.
+                if not initialized_only or alias in connections
+            ]
 
     def close_all(self):
         for conn in self.all(initialized_only=True):
